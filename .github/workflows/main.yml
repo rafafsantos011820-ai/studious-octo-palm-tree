@@ -6,16 +6,13 @@ on:
     branches:
       - main
       - master
-    paths:
-      - "nexora/**"
-      - ".github/workflows/nexora-windows.yml"
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build NEXORA for Windows
+    name: Compilar NEXORA
     runs-on: windows-latest
 
     defaults:
@@ -30,8 +27,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: nexora/package-lock.json
+
+      - name: Verificar estrutura do projeto
+        shell: pwsh
+        run: |
+          if (!(Test-Path "package.json")) {
+            Write-Error "package.json não encontrado na pasta nexora"
+            exit 1
+          }
 
       - name: Instalar dependências
         run: npm install
@@ -48,7 +51,7 @@ jobs:
       - name: Publicar arquivos EXE
         uses: actions/upload-artifact@v4
         with:
-          name: NEXORA-1.4.0-Windows
+          name: NEXORA-Windows
           path: |
             nexora/release/*.exe
           if-no-files-found: error
