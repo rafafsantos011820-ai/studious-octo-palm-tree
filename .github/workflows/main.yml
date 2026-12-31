@@ -1,0 +1,55 @@
+name: NEXORA - Windows Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "nexora/**"
+      - ".github/workflows/nexora-windows.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build NEXORA for Windows
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        working-directory: nexora
+
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: nexora/package-lock.json
+
+      - name: Instalar dependências
+        run: npm install
+
+      - name: Verificar JavaScript
+        run: |
+          node --check public/app.js
+          node --check src/server.js
+          node --check src/electron.js
+
+      - name: Gerar instalador e versão portátil
+        run: npm run dist
+
+      - name: Publicar arquivos EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXORA-1.4.0-Windows
+          path: |
+            nexora/release/*.exe
+          if-no-files-found: error
+          retention-days: 30
