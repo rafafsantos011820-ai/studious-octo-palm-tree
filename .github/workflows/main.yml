@@ -1,3 +1,4 @@
+
 name: NEXORA - Windows Build
 
 on:
@@ -12,12 +13,8 @@ permissions:
 
 jobs:
   build:
-    name: Compilar NEXORA
+    name: Construir NEXORA para Windows
     runs-on: windows-latest
-
-    defaults:
-      run:
-        working-directory: nexora
 
     steps:
       - name: Baixar repositório
@@ -28,31 +25,155 @@ jobs:
         with:
           node-version: 22
 
-      - name: Verificar estrutura do projeto
+      - name: Encontrar e preparar projeto
         shell: pwsh
         run: |
-          if (!(Test-Path "package.json")) {
-            Write-Error "package.json não encontrado na pasta nexora"
+          $root = $env:GITHUB_WORKSPACE
+
+          Write-Host "Procurando projeto NEXORA..."
+
+          $packages = @(
+            Get-ChildItem $root -Filter package.json -File -Recurse -ErrorAction SilentlyContinue |
+            Where-Object {
+              $_.FullName -notmatch '[\\/](node_modules|\.git)[\\/]'
+            }
+          )
+
+          if ($packages.Count -eq 0) {
+            Write-Host "Nenhum package.json encontrado. Procurando ZIPs..."
+
+            $zips = Get-ChildItem $root -Filter *.zip -File -Recurse
+
+            foreach ($zip in $zips) {
+              $destination = Join-Path $root ".nexora-ci-extracted\$($zip.BaseName)"
+
+              New-Item -ItemType Directory -Force -Path $destination | Out-Null
+              Expand-Archive -Path $zip.FullName -DestinationPath $destination -Force
+            }
+
+            $packages = @(
+              Get-ChildItem $root -Filter package.json -File -Recurse -ErrorAction SilentlyContinue |
+              Where-Object {
+                $_.FullName -notmatch '[\\/](node_modules|\.git)[\\/]'
+              }
+            )
+          }
+
+          $project = $null
+
+          foreach ($file in $packages) {
+            try {
+              $json = Get-Content $file.FullName -Raw | ConvertFrom-Json
+
+              if (
+                $json.name -eq "nexora-desktop" -and
+                $json.scripts.dist
+              ) {
+                $project = $file.Directory.FullName
+                break
+              }
+            }
+            catch {
+              continue
+            }
+          }
+
+          if (!$project) {
+            Write-Host "ERRO: projeto NEXORA não encontrado."
+            Write-Host "Package.json encontrados:"
+            $packages | ForEach-Object { Write-Host $_.FullName }
             exit 1
           }
 
+          $relative = [IO.Path]::GetRelativePath($root, $project).Replace('\', '/')
+
+          if ($relative -eq "") {
+            $relative = "."
+          }
+
+          "PROJECT_DIR=$relative" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          Write-Host "Projeto encontrado em: $relative"
+
+      - name: Verificar arquivos do projeto
+        shell: pwsh
+        working-directory: ${{ github.workspace }}/${{ env.PROJECT_DIR }}
+        run: |
+          $required = @(
+            "package.json",
+            "src/electron.js",
+            "src/server.js",
+            "public/index.html",
+            "public/app.js",
+            "public/style.css"
+          )
+
+          foreach ($file in $required) {
+            if (!(Test-Path $file)) {
+              Write-Error "Arquivo obrigatório não encontrado: $file"
+              exit 1
+            }
+
+            Write-Host "OK: $file"
+          }
+
       - name: Instalar dependências
-        run: npm install
+        working-directory: ${{ github.workspace }}/${{ env.PROJECT_DIR }}
+        run: npm install --no-audit --no-fund
 
       - name: Verificar JavaScript
+        working-directory: ${{ github.workspace }}/${{ env.PROJECT_DIR }}
         run: |
-          node --check public/app.js
-          node --check src/server.js
           node --check src/electron.js
+          node --check src/server.js
+          node --check public/app.js
 
-      - name: Gerar instalador e versão portátil
+      - name: Verificar configuração de compilação
+        working-directory: ${{ github.workspace }}/${{ env.PROJECT_DIR }}
+        shell: pwsh
+        run: |
+          $package = Get-Content package.json -Raw | ConvertFrom-Json
+
+          if (!$package.scripts.dist) {
+            Write-Error "Script dist não encontrado no package.json"
+            exit 1
+          }
+
+          if (!$package.build) {
+            Write-Error "Configuração electron-builder não encontrada"
+            exit 1
+          }
+
+          Write-Host "Configuração de compilação encontrada."
+
+      - name: Compilar NEXORA
+        working-directory: ${{ github.workspace }}/${{ env.PROJECT_DIR }}
         run: npm run dist
 
-      - name: Publicar arquivos EXE
+      - name: Verificar arquivos EXE
+        shell: pwsh
+        working-directory: ${{ github.workspace }}/${{ env.PROJECT_DIR }}
+        run: |
+          if (!(Test-Path "release")) {
+            Write-Error "Pasta release não foi criada."
+            exit 1
+          }
+
+          $files = Get-ChildItem release -Filter *.exe -File
+
+          if ($files.Count -eq 0) {
+            Write-Error "Nenhum arquivo EXE foi gerado."
+            exit 1
+          }
+
+          $files | ForEach-Object {
+            Write-Host "Gerado: $($_.Name)"
+          }
+
+      - name: Publicar instalador e versão portátil
         uses: actions/upload-artifact@v4
         with:
           name: NEXORA-Windows
-          path: |
-            nexora/release/*.exe
+          path: ${{ github.workspace }}/${{ env.PROJECT_DIR }}/release/*.exe
           if-no-files-found: error
           retention-days: 30
